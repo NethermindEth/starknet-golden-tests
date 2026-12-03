@@ -260,10 +260,13 @@ go run ./cmd/corpus-diff record --corpus corpora/sepolia/v0.10/edge --node "$STA
 ```
 
 The generated records are large (classes and traces), so they are kept
-compressed with zstd (`<name>.jsonl.zst`, about 16 times smaller). `compare`
+compressed with zstd (`<name>.jsonl.zst`, about 14 times smaller). `compare`
 and `record` find the `.jsonl.zst` file of a corpus when it exists, and
 `record` keeps it compressed. To see what changed after a new recording,
-compare the two versions with `corpus-diff compare --records <old> --records <new>`.
+compare the two versions with
+`corpus-diff compare --corpus <corpora dir> --records <old dir> --records <new dir>`.
+A new version of the zstd library can change the bytes of every `.zst` file,
+also when the records are the same.
 
 The same command gives the same corpora (`--seed 1`, and the block range is
 fixed). An edge block without transactions gets only the block methods.

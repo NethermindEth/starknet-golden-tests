@@ -41,8 +41,8 @@ func (f corpusFile) recordsPath(recordsRoot string) (string, error) {
 }
 
 func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // corpusFiles lists the corpora under root: the file itself, or each *.json

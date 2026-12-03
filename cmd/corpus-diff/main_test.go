@@ -715,5 +715,8 @@ func TestZstdRecords(t *testing.T) {
 		code, out := runCLI(t, "compare", "--corpus", corpora, "--records", records, "--node", url)
 		require.Equal(t, exitSetup, code, out)
 		assert.Contains(t, out, "both "+plain+" and "+zst+" exist")
+		code, out = runCLI(t, "record", "--corpus", corpora, "--node", url, "--out", records)
+		require.Equal(t, exitSetup, code, out)
+		assert.Contains(t, out, "both "+plain+" and "+zst+" exist")
 	})
 }

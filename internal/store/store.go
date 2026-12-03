@@ -74,31 +74,42 @@ func Write(w io.Writer, header Header, records []Record) error {
 	return bw.Flush()
 }
 
-// WriteFile writes the records to path, and makes its directory.
+// WriteFile writes the records to path, and makes its directory. It writes a
+// temporary file first, so a failed write leaves path as it was.
 func WriteFile(path string, header Header, records []Record) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
 	}
-	if !compressed(path) {
-		if err := Write(f, header, records); err != nil {
-			return errors.Join(err, f.Close())
-		}
-		return f.Close()
+	if err := writeAndClose(f, compressed(path), header, records); err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
 	}
-	// One goroutine keeps the output the same for the same records.
+	if err := os.Chmod(f.Name(), 0o644); err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	return nil
+}
+
+// writeAndClose writes the records to f, compressed if compress is true, and
+// closes f.
+func writeAndClose(f *os.File, compress bool, header Header, records []Record) error {
+	if !compress {
+		return errors.Join(Write(f, header, records), f.Close())
+	}
+	// The same records give the same bytes with one goroutine and the same
+	// klauspost/compress version. A version bump can change every file.
 	zw, err := zstd.NewWriter(f,
 		zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return errors.Join(err, f.Close())
 	}
-	if err := Write(zw, header, records); err != nil {
-		return errors.Join(err, zw.Close(), f.Close())
-	}
-	return errors.Join(zw.Close(), f.Close())
+	return errors.Join(Write(zw, header, records), zw.Close(), f.Close())
 }
 
 // Read reads records written by Write.

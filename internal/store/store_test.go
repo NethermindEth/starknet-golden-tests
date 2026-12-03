@@ -37,3 +37,27 @@ func TestWriteReadFile(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteFileFailureKeepsTheFile(t *testing.T) {
+	header := store.Header{ChainID: "0x1", SpecVersion: "0.10.3"}
+	good := []store.Record{{Key: "a", Method: "m", Response: rpc.Response{Result: json.RawMessage(`1`)}}}
+	// Invalid raw JSON makes the encoder fail after the header line.
+	bad := []store.Record{{Key: "a", Method: "m", Response: rpc.Response{Result: json.RawMessage(`{`)}}}
+	for _, name := range []string{"r.jsonl", "r.jsonl.zst"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			require.NoError(t, store.WriteFile(path, header, good))
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+
+			require.Error(t, store.WriteFile(path, header, bad))
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "a failed write leaves the file as it was")
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Len(t, entries, 1, "no temporary file is left")
+		})
+	}
+}
