@@ -255,9 +255,15 @@ gen/find-boundaries.sh "$STARKNET_RPC" <last block> > gen/sepolia-boundaries.txt
 gen/gen-corpora.sh <path to corpus-gen> "$STARKNET_RPC" corpora/sepolia/v0.10 <block end> gen/sepolia-boundaries.txt
 
 # Record the responses
-go run ./cmd/corpus-diff record --corpus corpora/sepolia/v0.10/sampled --node "$STARKNET_RPC" --out recorded/sepolia/v0.10/sampled
-go run ./cmd/corpus-diff record --corpus corpora/sepolia/v0.10/edge --node "$STARKNET_RPC" --out recorded/sepolia/v0.10/edge
+go run ./cmd/corpus-diff record --corpus corpora/sepolia/v0.10/sampled --node "$STARKNET_RPC" --out recorded/sepolia/v0.10/sampled --zstd
+go run ./cmd/corpus-diff record --corpus corpora/sepolia/v0.10/edge --node "$STARKNET_RPC" --out recorded/sepolia/v0.10/edge --zstd
 ```
+
+The generated records are large (classes and traces), so they are kept
+compressed with zstd (`<name>.jsonl.zst`, about 16 times smaller). `compare`
+and `record` find the `.jsonl.zst` file of a corpus when it exists, and
+`record` keeps it compressed. To see what changed after a new recording,
+compare the two versions with `corpus-diff compare --records <old> --records <new>`.
 
 The same command gives the same corpora (`--seed 1`, and the block range is
 fixed). An edge block without transactions gets only the block methods.

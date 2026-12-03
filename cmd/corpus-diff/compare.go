@@ -141,7 +141,11 @@ func openSources(cfg compareConfig, f corpusFile, nodes map[string]*nodeSource) 
 			}
 			sources[i] = nodes[s.value]
 		case "records":
-			rs, err := newRecordsSource(f.recordsPath(s.value))
+			path, err := f.recordsPath(s.value)
+			if err != nil {
+				return nil, err
+			}
+			rs, err := newRecordsSource(path)
 			if err != nil {
 				return nil, err
 			}

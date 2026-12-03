@@ -3,8 +3,11 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +33,7 @@ type recordConfig struct {
 	node          string
 	out           string
 	allowVolatile bool
+	zstd          bool
 	concurrency   int
 }
 
@@ -41,6 +45,8 @@ func runRecord(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	fs.StringVar(&cfg.out, "out", "", "records file, or a directory if --corpus is one (required)")
 	fs.BoolVar(&cfg.allowVolatile, "allow-volatile", false,
 		"record responses with a status that can still change (not ACCEPTED_ON_L1)")
+	fs.BoolVar(&cfg.zstd, "zstd", false,
+		"write records compressed with zstd (<name>.jsonl.zst) and remove the plain .jsonl file")
 	fs.IntVar(&cfg.concurrency, "concurrency", defaultConcurrency(), "concurrent requests")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -68,6 +74,17 @@ func recordCorpus(
 	f corpusFile,
 	stdout, stderr io.Writer,
 ) error {
+	out, err := f.recordsPath(cfg.out)
+	if err != nil {
+		return err
+	}
+	var replaced string // the plain file that a compressed file replaces
+	if cfg.zstd && !strings.HasSuffix(out, store.ZstdExt) {
+		if !f.inDir {
+			return fmt.Errorf("--zstd needs an --out file that ends in %s", store.ZstdExt)
+		}
+		replaced, out = out, out+store.ZstdExt
+	}
 	c, err := corpus.Load(f.path)
 	if err != nil {
 		return err
@@ -133,11 +150,16 @@ func recordCorpus(
 			errorResp++
 		}
 	}
-	if err := store.WriteFile(f.recordsPath(cfg.out), header, records); err != nil {
+	if err := store.WriteFile(out, header, records); err != nil {
 		return err
 	}
+	if replaced != "" {
+		if err := os.Remove(replaced); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	fmt.Fprintf(stdout, "recorded %s: %d responses (%d errors), %d head-dependent skipped -> %s\n",
-		f.name, len(records), errorResp, skipped, f.recordsPath(cfg.out))
+		f.name, len(records), errorResp, skipped, out)
 	return nil
 }
 

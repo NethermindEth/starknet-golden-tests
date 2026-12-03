@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/NethermindEth/starknet-golden-tests/internal/store"
 )
 
 // corpusFile is a corpus file found under a --corpus root.
@@ -20,13 +22,27 @@ type corpusFile struct {
 }
 
 // recordsPath returns the records file of the corpus under recordsRoot: the
-// same relative path with a .jsonl extension, or recordsRoot itself if the
-// --corpus root is a file.
-func (f corpusFile) recordsPath(recordsRoot string) string {
+// same relative path with the extension .jsonl.zst if that file exists, else
+// .jsonl. If the --corpus root is a file, it is recordsRoot itself.
+func (f corpusFile) recordsPath(recordsRoot string) (string, error) {
 	if !f.inDir {
-		return recordsRoot
+		return recordsRoot, nil
 	}
-	return filepath.Join(recordsRoot, strings.TrimSuffix(f.name, ".json")+".jsonl")
+	plain := filepath.Join(recordsRoot, strings.TrimSuffix(f.name, ".json")+".jsonl")
+	zst := plain + store.ZstdExt
+	plainExists, zstExists := fileExists(plain), fileExists(zst)
+	if plainExists && zstExists {
+		return "", fmt.Errorf("both %s and %s exist; remove one", plain, zst)
+	}
+	if zstExists {
+		return zst, nil
+	}
+	return plain, nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // corpusFiles lists the corpora under root: the file itself, or each *.json

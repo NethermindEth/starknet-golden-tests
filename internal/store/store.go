@@ -1,5 +1,6 @@
 // Package store reads and writes recorded responses as JSON lines: a header
-// line, then one line for each request, sorted by request key.
+// line, then one line for each request, sorted by request key. A file with the
+// .zst extension is compressed with zstd.
 package store
 
 import (
@@ -13,8 +14,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/NethermindEth/starknet-golden-tests/internal/rpc"
 )
+
+// ZstdExt is the extension of a compressed records file.
+const ZstdExt = ".zst"
+
+func compressed(path string) bool { return strings.HasSuffix(path, ZstdExt) }
 
 // Header describes how and where the responses were recorded.
 type Header struct {
@@ -75,10 +83,22 @@ func WriteFile(path string, header Header, records []Record) error {
 	if err != nil {
 		return err
 	}
-	if err := Write(f, header, records); err != nil {
+	if !compressed(path) {
+		if err := Write(f, header, records); err != nil {
+			return errors.Join(err, f.Close())
+		}
+		return f.Close()
+	}
+	// One goroutine keeps the output the same for the same records.
+	zw, err := zstd.NewWriter(f,
+		zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
+	if err != nil {
 		return errors.Join(err, f.Close())
 	}
-	return f.Close()
+	if err := Write(zw, header, records); err != nil {
+		return errors.Join(err, zw.Close(), f.Close())
+	}
+	return errors.Join(zw.Close(), f.Close())
 }
 
 // Read reads records written by Write.
@@ -119,7 +139,16 @@ func ReadFile(path string) (*Records, error) {
 	if err != nil {
 		return nil, err
 	}
-	recs, err := Read(f)
+	var recs *Records
+	if compressed(path) {
+		var zr *zstd.Decoder
+		if zr, err = zstd.NewReader(f, zstd.WithDecoderConcurrency(1)); err == nil {
+			recs, err = Read(zr)
+			zr.Close()
+		}
+	} else {
+		recs, err = Read(f)
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
