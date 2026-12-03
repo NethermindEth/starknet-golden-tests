@@ -656,3 +656,67 @@ func TestRecordsPathErrors(t *testing.T) {
 	require.Equal(t, exitSetup, code, out)
 	assert.Contains(t, out, "--corpus is a file, so --records "+dir+" must be a file too")
 }
+
+func TestZstdRecords(t *testing.T) {
+	fixtures := loadFixtures(t)
+	node := newFakeNode(t, fixtures)
+	url := node.start()
+	root := t.TempDir()
+	corpora := filepath.Join(root, "corpora")
+	records := filepath.Join(root, "recorded")
+	require.NoError(t, os.MkdirAll(filepath.Join(corpora, "sampled"), 0o755))
+	require.NoError(t, os.Rename(writeCorpus(t, root, fixtures[:5], 0, nil), filepath.Join(corpora, "a.json")))
+	require.NoError(t, os.Rename(writeCorpus(t, root, fixtures[5:9], 0, nil), filepath.Join(corpora, "sampled", "b.json")))
+	plain := filepath.Join(records, "sampled", "b.jsonl")
+	zst := plain + ".zst"
+
+	code, out := runCLI(t, "record", "--corpus", corpora, "--node", url, "--out", records)
+	require.Equal(t, exitOK, code, out)
+	require.FileExists(t, plain)
+
+	code, out = runCLI(t, "record", "--corpus", filepath.Join(corpora, "sampled"), "--node", url,
+		"--out", filepath.Join(records, "sampled"), "--zstd")
+	require.Equal(t, exitOK, code, out)
+	assert.NoFileExists(t, plain, "--zstd replaces the plain file")
+	data, err := os.ReadFile(zst)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0x28, 0xb5, 0x2f, 0xfd}, data[:4], "zstd magic number")
+
+	t.Run("compare finds the compressed file", func(t *testing.T) {
+		code, out := runCLI(t, "compare", "--corpus", corpora, "--records", records, "--node", url)
+		require.Equal(t, exitOK, code, out)
+		assert.Regexp(t, `total\s+9\s+0\s+0\s+0`, out)
+	})
+
+	t.Run("a compressed records file stays compressed", func(t *testing.T) {
+		code, out := runCLI(t, "record", "--corpus", corpora, "--node", url, "--out", records)
+		require.Equal(t, exitOK, code, out)
+		assert.FileExists(t, zst)
+		assert.NoFileExists(t, plain)
+	})
+
+	t.Run("a records file given by path", func(t *testing.T) {
+		file := filepath.Join(root, "a.jsonl.zst")
+		corpusPath := filepath.Join(corpora, "a.json")
+		code, out := runCLI(t, "record", "--corpus", corpusPath, "--node", url, "--out", file)
+		require.Equal(t, exitOK, code, out)
+		code, out = runCLI(t, "compare", "--corpus", corpusPath, "--records", file, "--node", url)
+		require.Equal(t, exitOK, code, out)
+
+		code, out = runCLI(t, "record", "--corpus", corpusPath, "--node", url,
+			"--out", filepath.Join(root, "a.jsonl"), "--zstd")
+		require.Equal(t, exitSetup, code, out)
+		assert.Contains(t, out, "--zstd needs an --out file that ends in .zst")
+	})
+
+	t.Run("both files for one corpus is a setup error", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(plain, []byte("{}\n"), 0o644))
+		t.Cleanup(func() { assert.NoError(t, os.Remove(plain)) })
+		code, out := runCLI(t, "compare", "--corpus", corpora, "--records", records, "--node", url)
+		require.Equal(t, exitSetup, code, out)
+		assert.Contains(t, out, "both "+plain+" and "+zst+" exist")
+		code, out = runCLI(t, "record", "--corpus", corpora, "--node", url, "--out", records)
+		require.Equal(t, exitSetup, code, out)
+		assert.Contains(t, out, "both "+plain+" and "+zst+" exist")
+	})
+}

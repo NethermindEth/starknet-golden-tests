@@ -1,5 +1,6 @@
 // Package store reads and writes recorded responses as JSON lines: a header
-// line, then one line for each request, sorted by request key.
+// line, then one line for each request, sorted by request key. A file with the
+// .zst extension is compressed with zstd.
 package store
 
 import (
@@ -13,8 +14,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/NethermindEth/starknet-golden-tests/internal/rpc"
 )
+
+// ZstdExt is the extension of a compressed records file.
+const ZstdExt = ".zst"
+
+func compressed(path string) bool { return strings.HasSuffix(path, ZstdExt) }
 
 // Header describes how and where the responses were recorded.
 type Header struct {
@@ -66,19 +74,42 @@ func Write(w io.Writer, header Header, records []Record) error {
 	return bw.Flush()
 }
 
-// WriteFile writes the records to path, and makes its directory.
+// WriteFile writes the records to path, and makes its directory. It writes a
+// temporary file first, so a failed write leaves path as it was.
 func WriteFile(path string, header Header, records []Record) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
 	}
-	if err := Write(f, header, records); err != nil {
+	if err := writeAndClose(f, compressed(path), header, records); err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	if err := os.Chmod(f.Name(), 0o644); err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	return nil
+}
+
+// writeAndClose writes the records to f, compressed if compress is true, and
+// closes f.
+func writeAndClose(f *os.File, compress bool, header Header, records []Record) error {
+	if !compress {
+		return errors.Join(Write(f, header, records), f.Close())
+	}
+	// The same records give the same bytes with one goroutine and the same
+	// klauspost/compress version. A version bump can change every file.
+	zw, err := zstd.NewWriter(f,
+		zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
+	if err != nil {
 		return errors.Join(err, f.Close())
 	}
-	return f.Close()
+	return errors.Join(Write(zw, header, records), zw.Close(), f.Close())
 }
 
 // Read reads records written by Write.
@@ -119,7 +150,16 @@ func ReadFile(path string) (*Records, error) {
 	if err != nil {
 		return nil, err
 	}
-	recs, err := Read(f)
+	var recs *Records
+	if compressed(path) {
+		var zr *zstd.Decoder
+		if zr, err = zstd.NewReader(f, zstd.WithDecoderConcurrency(1)); err == nil {
+			recs, err = Read(zr)
+			zr.Close()
+		}
+	} else {
+		recs, err = Read(f)
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
